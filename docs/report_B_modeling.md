@@ -237,14 +237,15 @@ model.predict_proba(complete_inputs(partial_frame))[:, 1]
 python -m src.data_pipeline all   # 清洗、匹配天气、聚合车辆与伤亡、时间切分
 python -m src.database            # 合并全部 CSV 为 data/road_collisions.sqlite
 python -m src.train               # 基线 + Optuna + MLflow 追踪与注册
-python -m src.train --from-run RUN_ID   # 按某个最终 run 的选择重建并注册，不重新搜索
+python -m src.train --from-run RUN_ID   # 校验数据快照，沿用最终 run 的模型选择再训练
 mlflow ui --backend-store-uri sqlite:///mlflow.db
 ```
 
 - **MLflow 实验** `road-severity`：每个基线、每个 Optuna trial（嵌套在各模型的父 run 下）和最终模型各一个 run，记录参数、指标、排行榜和 `schema.json`、`split_report.json`。
-  最终 run 还记录两条优先级界线、各信息缺失场景的指标（`test_no_*`）和每项验收是否通过（`acceptance_*` 标签）。
-- **Model Registry**：`road-severity-model` 版本 1–5 对应上表五个版本，`production` 别名指向版本 5。
+  训练会记录从 SQLite 读取的三个切分、标签和伤情等级的数据指纹。最终 run 还记录两条优先级界线、各信息缺失场景的指标（`test_no_*`）和每项验收是否通过（`acceptance_*` 标签）。
+- **复用历史参数**：`--from-run` 要求原 run 的数据指纹与当前一致。需要沿用旧 run 的参数做新实验时，用 `--reuse-params RUN_ID`，适用于缺少指纹的历史 run。沿用的排行榜来自原 run，当前训练结果单独记录。
+- **Model Registry**：`road-severity-model` 版本 1–5 对应上表五个版本，当前线上使用版本 5。新候选先记录验收结果，通过全部验收检查后才更新 `production`。
 - **接口变化（需告知 C、D）**：注册的模型是 `src.triage.TriageClassifier`。`predict` 返回 1/2/3 而不是 0/1；内部管线在 `model.pipeline`。
-- **原始数据**：全部在 `data/raw/`，入库且按原样检出（`.gitattributes`），文件哈希记录在 `data/quality_report.json`。
+- **原始数据**：由项目组在本地 `data/raw/` 保留，文件哈希记录在 `data/quality_report.json`。获取与核验步骤见 [A 数据报告](report_A_data.md#数据版本管理与重新生成)。
 - **不入库的产物**：`mlflow.db`、`mlruns/` 和 `data/road_collisions.sqlite` 已在 `.gitignore` 中，按上面的命令可重新生成。
 - **已知限制**：逻辑回归调参是单线程的，在当前数据规模下 20 个 trial 约需 35 分钟，且对结果几乎没有影响。

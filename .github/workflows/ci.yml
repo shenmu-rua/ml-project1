@@ -17,7 +17,7 @@ jobs:
       - name: 安装 ruff（版本取自 requirements.txt）
         run: pip install "$(grep '^ruff==' requirements.txt)"
       - name: ruff check
-        run: ruff check app/ tests/
+        run: ruff check app/ src/ tests/
 
   test:
     name: pytest 测试

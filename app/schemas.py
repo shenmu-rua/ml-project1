@@ -146,12 +146,12 @@ PredictRequest = create_model(
 
 
 class Cutoffs(BaseModel):
-    """严重度概率上的两条分级界线(由验证集确定,随模型一起保存)。"""
+    """原始严重度分数上的两条分级界线，由验证集确定并随模型保存。"""
 
     routine_urgent: float = Field(
-        description="概率 ≥ 此值为 2 级(紧急),否则 3 级(常规)"
+        description="低于一级界线时，分数达到此值为二级（紧急），否则为三级（常规）"
     )
-    urgent_immediate: float = Field(description="概率 ≥ 此值为 1 级(立即)")
+    urgent_immediate: float = Field(description="分数达到此值为一级（立即）")
 
 
 class RiskMetrics(BaseModel):
@@ -178,7 +178,9 @@ class PredictResponse(BaseModel):
     priority: Literal[1, 2, 3] = Field(
         description="派单优先级:1 立即 / 2 紧急 / 3 常规"
     )
-    probability: float = Field(description="严重度概率(致死或重伤)")
+    probability: float = Field(
+        description="未校准的原始严重度分数（致死或重伤），用于分诊排序与分级"
+    )
     cutoffs: Cutoffs
     missing_info: list[str] = Field(
         description="本次请求未提供的信息组(weather/road/vehicle/casualty);"

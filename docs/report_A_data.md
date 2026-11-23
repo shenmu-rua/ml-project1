@@ -205,7 +205,7 @@ tests/test_data_pipeline.py 定义了 11 项本模块测试，覆盖湿度推导
 
 ### 复现与审计信息
 
-quality_report.json 保存三个输入文件的 SHA256、异常单元格统计、匹配结果和无合成天气标记。split_report.json 保存边界、行数、正类比例、分组哈希及编号隔离结果。复现时应同时核对原始输入、schema、Python 源码、依赖版本和 dvc.lock，避免仅凭相同文件名认定数据相同。
+quality_report.json 保存各原始输入文件的 SHA256、异常单元格统计、匹配结果和无合成天气标记。split_report.json 保存边界、行数、正类比例、分组哈希及编号隔离结果。复现时应同时核对原始输入、schema、Python 源码、依赖版本和 dvc.lock。
 
 <!-- pagebreak -->
 
@@ -213,7 +213,10 @@ quality_report.json 保存三个输入文件的 SHA256、异常单元格统计�
 
 ### 数据版本管理与重新生成
 
-dvc.yaml 将过程分为 prepare、split、eda 和 preprocessing_contract 四阶段，声明原始 CSV、schema、Python 源码的依赖关系，以及生成目录和统计文件。dvc.lock 记录依赖与输出哈希，DVC 本地缓存保存生成数据版本。[8] 当前没有配置团队可访问的共享 DVC remote，因此不能仅凭 GitHub 上的锁文件就取得全部生成 CSV；新环境可用仓库原始 CSV 和 Python 管道重建。
+dvc.yaml 声明 prepare、split、eda、database 和 preprocessing_contract 五个阶段。dvc.lock 记录依赖与输出哈希，DVC 本地缓存保存生成数据版本。[8] 原始和清洗后的 CSV 都保存在项目组本地，仓库目前没有共享 DVC 远端。新环境先向项目组取得同一快照。
+
+- 已有清洗数据时，优先沿用同批 `data/processed/` 和 `data/splits/`。运行 `python -m src.manage_data verify-splits`，只读检查三个切分是否包含当前模型所需的列，并将 CSV 的 SHA256 与配套的 `data/split_report.json` 逐一核对。
+- 需要恢复锁定的数据快照时，运行 `python -m src.manage_data status` 检查已有依赖和产物。若报告文件缺失，或本地文件与报告、锁文件不一致，先确认要复现哪个快照，再从项目组取得该快照和配套报告。DVC 重建会更新本地派生数据。
 
 ```text
 # 在项目环境和仓库根目录执行
@@ -229,7 +232,7 @@ python -m src.features
 
 | 交付物 | 主要用途 |
 | --- | --- |
-| data 下三个原始 CSV | 事故与天气输入快照 只读保留 |
+| 本地 data/raw 下的原始 CSV | 事故、车辆、伤亡与天气输入快照，只读保留 |
 | data/processed | 清洗事故总表 天气表及未入模原因清单 |
 | data/splits | 固定 train val test 及边界隔离记录 |
 | src/data_pipeline.py | 数据清洗 天气匹配及划分主逻辑 |

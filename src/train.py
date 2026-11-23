@@ -15,6 +15,7 @@ fitted Pipeline (A's features + preprocessing + estimator).
 
 import argparse
 import ast
+import hashlib
 import json
 import os
 
@@ -39,7 +40,7 @@ from sklearn.metrics import (
 from sklearn.pipeline import Pipeline
 from xgboost import XGBClassifier
 
-from src.database import load_outcomes, load_splits
+from src.database import SPLITS, load_outcomes, load_splits
 from src.features import INFO_GROUPS, ROOT, SCHEMA, build_pipeline
 from src.triage import (
     TriageClassifier,
@@ -160,6 +161,19 @@ def classification_metrics(y_true, probability, prefix):
     return {f"{prefix}_{key}": float(value) for key, value in values.items()}
 
 
+def training_data_sha256(splits, outcomes):
+    """Fingerprint the ordered inputs, targets and severity grades read from SQLite."""
+    digest = hashlib.sha256()
+    for name in SPLITS:
+        inputs, target = splits[name]
+        digest.update(name.encode("utf-8"))
+        for frame in (inputs, target.to_frame(), outcomes[name]):
+            digest.update(json.dumps([len(frame), list(frame.columns)]).encode("utf-8"))
+            row_hashes = pd.util.hash_pandas_object(frame, index=False)
+            digest.update(row_hashes.to_numpy(dtype="<u8").tobytes())
+    return digest.hexdigest()
+
+
 class Trainer:
     """Holds the train-only fitted preprocessing so every candidate reuses it."""
 
@@ -232,7 +246,7 @@ class Trainer:
         return {**best, "stage": "tuned"}
 
     def register(self, best, leaderboard, *, register=True):
-        """Refit the winner, set its priority tiers, log it and move the alias."""
+        """Refit and register the winner, then promote it if acceptance passed."""
         name, params = best["model"], best["params"]
         pipeline = Pipeline([*self.preprocess.steps, ("model", self.fit(name, params))])
         x_val, _ = self.splits["val"]
@@ -261,6 +275,7 @@ class Trainer:
                 triage_metrics(self.outcomes["test"], probability, cutoffs, prefix)
             )
         checks = acceptance(metrics)
+        passed = all(checks.values())
         with mlflow.start_run(run_name=f"final-{name}") as run:
             mlflow.set_tags(
                 {
@@ -270,7 +285,7 @@ class Trainer:
                     "selected_from": best["stage"],
                     "selection_metric": SELECTION_METRIC,
                     "fit_population": "train_only",
-                    "acceptance_passed": str(all(checks.values())),
+                    "acceptance_passed": str(passed),
                     **{f"acceptance_{key}": str(ok) for key, ok in checks.items()},
                 }
             )
@@ -290,14 +305,15 @@ class Trainer:
                 ),
                 registered_model_name=MODEL_NAME if register else None,
             )
-            if register:
-                client, version = mlflow.MlflowClient(), info.registered_model_version
+        if register:
+            client, version = mlflow.MlflowClient(), info.registered_model_version
+            for key, value in {
+                "triage_cutoffs": json.dumps(cutoffs),
+                "acceptance_passed": str(passed),
+            }.items():
+                client.set_model_version_tag(MODEL_NAME, version, key, value)
+            if passed:
                 client.set_registered_model_alias(MODEL_NAME, MODEL_ALIAS, version)
-                for key, value in {
-                    "triage_cutoffs": json.dumps(cutoffs),
-                    "acceptance_passed": str(all(checks.values())),
-                }.items():
-                    client.set_model_version_tag(MODEL_NAME, version, key, value)
         return {
             "run_id": run.info.run_id,
             "model_uri": info.model_uri,
@@ -306,9 +322,21 @@ class Trainer:
         }
 
 
-def previous_selection(run_id):
+def previous_selection(run_id, *, data_sha256=None):
     """Winner and leaderboard of an earlier final run, to rebuild it without a search."""
     run = mlflow.get_run(run_id)
+    if data_sha256 is not None:
+        expected = run.data.tags.get("training_data_sha256")
+        if expected is None:
+            raise ValueError(
+                f"Run {run_id} has no training data fingerprint. "
+                "Use --reuse-params RUN_ID to start a new experiment with its parameters."
+            )
+        if expected != data_sha256:
+            raise ValueError(
+                f"Training data differs from run {run_id}. Restore its data snapshot or "
+                "use --reuse-params RUN_ID to start a new experiment with its parameters."
+            )
 
     def parse(value):
         try:
@@ -339,14 +367,26 @@ def search(trainer, models, trials):
     return max(records, key=lambda record: record[SELECTION_METRIC]), leaderboard
 
 
-def train(models, trials, *, register=True, from_run=None):
+def train(models, trials, *, register=True, from_run=None, reuse_params=None):
+    if from_run and reuse_params:
+        raise ValueError("Choose either from_run or reuse_params.")
     mlflow.set_tracking_uri(TRACKING_URI)
+    splits, outcomes = load_splits(), load_outcomes()
+    data_sha256 = training_data_sha256(splits, outcomes)
+    source_run = from_run or reuse_params
+    if source_run:
+        best, leaderboard = previous_selection(
+            source_run, data_sha256=data_sha256 if from_run else None
+        )
+
     mlflow.set_experiment(EXPERIMENT)
-    trainer = Trainer(load_splits(), load_outcomes())
+    trainer = Trainer(splits, outcomes)
+    trainer.tags["training_data_sha256"] = data_sha256
     if from_run:
-        best, leaderboard = previous_selection(from_run)
-        # The reused leaderboard was scored under that run's settings, not these.
         trainer.tags["rebuilt_from_run"] = from_run
+    elif reuse_params:
+        # The leaderboard belongs to the source experiment.
+        trainer.tags["params_from_run"] = reuse_params
     else:
         best, leaderboard = search(trainer, models, trials)
     final = trainer.register(best, leaderboard, register=register)
@@ -368,15 +408,16 @@ def main():
         "--trials", type=int, default=20, help="Optuna trials per model"
     )
     parser.add_argument("--no-register", action="store_true")
-    parser.add_argument(
-        "--from-run", help="MLflow run id of a final run to rebuild without searching"
-    )
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--from-run", help="rebuild a final run using the same data snapshot")
+    source.add_argument("--reuse-params", help="reuse a final run's parameters in a new experiment")
     args = parser.parse_args()
     train(
         args.models,
         args.trials,
         register=not args.no_register,
         from_run=args.from_run,
+        reuse_params=args.reuse_params,
     )
 
 

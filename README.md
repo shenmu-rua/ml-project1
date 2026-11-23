@@ -25,12 +25,13 @@ pytest
 
 仓库保留源码、测试、配置和 Markdown 文档。`data/`、`artifacts/`、数据库、模型和训练输出均由 `.gitignore` 排除，
 本地文件保留；`schema.json`、`dvc.yaml` 和 `dvc.lock` 作为工程配置继续入库。Notebook 提交代码与说明，提交前清除运行输出。
-运行管线前，请在 `data/raw/` 放置 2024、2025 年的事故、车辆、伤亡三类 CSV，以及 `weather_2024_2025.csv` 天气观测表。
+已有清洗数据时，先按 [A 数据报告的版本核对步骤](docs/report_A_data.md#数据版本管理与重新生成) 确认快照。
+需要重新生成数据时，从项目组取得同一批原始文件，放入 `data/raw/`。包括 2024、2025 年的事故、车辆、伤亡三类 CSV，以及 `weather_2024_2025.csv` 天气观测表。
 
 ```bash
 python -m src.data_pipeline all   # A：清洗、天气匹配、时间切分（或 dvc repro）
 python -m src.database            # 合并全部 CSV 为 data/road_collisions.sqlite
-python -m src.train               # B：基线 + Optuna 调参 + MLflow 追踪与注册
+python -m src.train               # B：基线 + Optuna 追踪与注册，通过验收后晋级
 mlflow ui --backend-store-uri sqlite:///mlflow.db
 ```
 
@@ -39,7 +40,7 @@ mlflow ui --backend-store-uri sqlite:///mlflow.db
 `src/participants.py` 按 `schema.json` 的 `participants` 定义聚合到事故级；伤情结论字段不进入模型。
 
 训练产物通过 `models:/road-severity-model@production` 加载（需在仓库根目录运行，使 `src` 可被导入）。
-它用于辅助急救调度分级派单：`predict` 返回优先级（1 立即、2 紧急、3 常规），`predict_proba` 返回严重程度概率，
+它用于辅助急救调度分级派单：`predict` 返回优先级（1 立即、2 紧急、3 常规），`predict_proba` 返回未校准的原始严重度分数，
 `model.pipeline` 是包含预处理的完整 Pipeline。分级界线与验收标准见 `schema.json` 的 `triage` 段和
 [docs/report_B_modeling.md](docs/report_B_modeling.md)。
 
@@ -65,6 +66,8 @@ mlflow ui --backend-store-uri sqlite:///mlflow.db
 
 ## 预测服务与前端（D）
 
+服务连接、发布验证及回滚步骤见[部署与工程化报告](docs/report_D_deployment.md)。
+
 网页每次分诊都会请求 `POST /predict?explain=true`，用当前模型的 SHAP 贡献绘制单样本瀑布图。横轴使用 log-odds。
 页面顶部的「API 文档 / API Docs」打开 Swagger UI。反向代理部署时，将前端的 `API_DOCS_URL` 设置为浏览器可访问的文档地址，例如 `https://ml.shenmu.xyz/api/docs`。
 
@@ -87,7 +90,7 @@ python -m streamlit run app/frontend.py
 
 - `POST /predict`：时间和经纬度必填，其余信息可以部分缺失；车辆与伤亡人员以现场记录列表
   （`vehicles` / `casualties`，字段名同 DfT 原始表）传入，服务端用 `src.participants.aggregate`
-  聚合成模型输入。返回派单优先级、严重度概率、模型的两条分级界线，以及本次缺失的信息组。
+  聚合成模型输入。返回派单优先级、未校准的严重度分数（字段名为 `probability`）、模型的两条分级界线，以及本次缺失的信息组。
   请求字段、取值范围和类别编码都由 `schema.json` 生成，NaN、越界值和不带时区的时间返回 422。
 - `GET /model-info`：模型版本、分级界线，以及该模型版本在测试集上的四项验收指标。
 - 模型由环境变量 `MODEL_URI` 指定（如 `models:/road-severity-model@production`，配合
