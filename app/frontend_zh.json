@@ -51,6 +51,23 @@
     "bus_or_coach_passenger": "公交车或客车乘客",
     "casualty_imd_decile": "伤亡人员居住地贫困指数十分位"
   },
+  "explanation_fields": {
+    "casualty_type": "伤亡人员类型",
+    "sex_of_casualty": "伤亡人员性别",
+    "age_of_casualty": "伤亡人员年龄",
+    "hour_sin": "事故小时周期（正弦）",
+    "hour_cos": "事故小时周期（余弦）",
+    "weekday_sin": "星期周期（正弦）",
+    "weekday_cos": "星期周期（余弦）",
+    "month_sin": "月份周期（正弦）",
+    "month_cos": "月份周期（余弦）",
+    "is_weekend": "是否周末",
+    "sun_elevation_deg": "太阳高度角（°）",
+    "solar_phase": "太阳光照阶段",
+    "rain_present": "是否降雨",
+    "wind_east_kmh": "东西向风速分量（km/h）",
+    "wind_north_kmh": "南北向风速分量（km/h）"
+  },
   "road": {
     "road_type": {"1": "环岛", "2": "单行道", "3": "中央分隔的双向道路", "6": "无中央分隔的道路", "7": "匝道", "12": "单行道或匝道"},
     "junction_detail": {"0": "距路口超过 20 米", "13": "T 形或错位路口", "16": "十字路口", "17": "五岔及以上路口（环岛除外）", "18": "私人车道或出入口", "19": "其他路口"},

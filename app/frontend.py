@@ -116,6 +116,29 @@ def field_label(name: str) -> str:
     return tr(FIELD_LABELS.get(name, name), ZH["fields"].get(name, name))
 
 
+def explanation_feature_label(name: str, *, chinese: bool) -> str:
+    if not chinese:
+        return FIELD_LABELS.get(name, name)
+
+    labels = ZH["fields"] | ZH["explanation_fields"]
+    if name in labels:
+        return labels[name]
+
+    prefix, _, aggregate = name.partition("_")
+    field, _, suffix = aggregate.rpartition("_")
+    for table, spec in SCHEMA["participants"].items():
+        if prefix != spec["prefix"] or field not in labels:
+            continue
+        statistic = {"min": "最小值", "max": "最大值", "mean": "均值"}.get(suffix)
+        if field in spec["stats"] and statistic:
+            return f"{labels[field]}（{statistic}）"
+        category = ZH[table].get(field, {}).get(suffix)
+        if category is not None:
+            count = "人数" if table == "casualty" else "车辆数"
+            return f"{labels[field]} · {category}（{count}）"
+    return name
+
+
 @st.cache_data(ttl=60, show_spinner=False)
 def call_model_info(api_url: str) -> dict[str, Any]:
     response = requests.get(f"{api_url}/model-info", timeout=(3, 5))
@@ -427,6 +450,7 @@ def show_explanation(result: dict[str, Any]) -> None:
         base = explanation["base_value"]
         position = base
         rows = []
+        chinese = st.session_state.get("language") == "zh"
         raises = tr("Raises score", "推高")
         lowers = tr("Lowers score", "降低")
         items = [*explanation["contributions"], {
@@ -437,7 +461,8 @@ def show_explanation(result: dict[str, Any]) -> None:
             impact = item["impact"]
             rows.append({
                 "Order": order, "Feature": (
-                    tr("Other features", "其余特征") if field == "other_features" else field_label(field)
+                    tr("Other features", "其余特征") if field == "other_features"
+                    else explanation_feature_label(field, chinese=chinese)
                 ), "Model field": field,
                 "Input": item["value"], "Contribution": impact,
                 "Start": position, "End": position + impact,
@@ -457,7 +482,7 @@ def show_explanation(result: dict[str, Any]) -> None:
                 "mark": {"type": "bar", "size": 12, "cornerRadius": 3},
                 "encoding": {
                     "y": {"field": "Feature", "type": "nominal", "title": None,
-                          "sort": {"field": "Order", "op": "min"}, "axis": {"labelLimit": 128}},
+                          "sort": {"field": "Order", "op": "min"}, "axis": {"labelLimit": 192 if chinese else 128}},
                     "x": {"field": "Start", "type": "quantitative",
                           "title": tr("Cumulative log-odds", "累计 log-odds"),
                           "scale": {"zero": False}},
@@ -466,6 +491,7 @@ def show_explanation(result: dict[str, Any]) -> None:
                               "scale": {"domain": [raises, lowers], "range": ["#ff8199", "#7db8ff"]},
                               "legend": {"orient": "bottom"}},
                     "tooltip": [
+                        {"field": "Feature", "type": "nominal", "title": tr("Feature", "特征")},
                         {"field": "Model field", "type": "nominal", "title": tr("Model field", "模型字段")},
                         {"field": "Input", "type": "nominal", "title": tr("Input", "输入")},
                         {"field": "Contribution", "type": "quantitative",
